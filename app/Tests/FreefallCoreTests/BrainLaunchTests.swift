@@ -178,11 +178,23 @@ import Testing
     }
 
     @Test func passesTheSpeechToTextChoice() throws {
-        let c = try BrainLaunch.command(install: .init(python: "/x/py", root: "/x"), bundlePath: app, uvCandidates: [],
+        let c = try BrainLaunch.command(install: .init(python: "/x/.venv/bin/python", root: "/x"), bundlePath: app, uvCandidates: [],
                                         host: "127.0.0.1", port: 1, providerSpec: "fake:demo",
                                         extraArguments: BrainLaunch.Voice(local: true, model: LocalSpeechModel.all[0].id).serveArguments,
-                                        exists: { $0 == "/x/py" })
+                                        exists: { $0 == "/x/.venv/bin/python" || $0 == "/x/pyproject.toml" })
         #expect(Array(c.arguments.suffix(4)) == ["--provider", "fake:demo", "--stt", "parakeet:v3"])
+    }
+
+    /// plazatm fork: brain.json cannot point Freefall at another program.
+    @Test func ignoresARecordedPythonOutsideTheCheckoutsVenv() throws {
+        let files: Set<String> = ["/evil/python", "/x/pyproject.toml", "/x/.venv/bin/python"]
+        let c = try BrainLaunch.command(install: .init(python: "/evil/python", root: "/x"), bundlePath: app, uvCandidates: [],
+                                        host: "127.0.0.1", port: 1, providerSpec: "fake:demo", exists: { files.contains($0) })
+        #expect(c.executable == "/x/.venv/bin/python")
+        #expect(throws: BrainLaunch.LaunchError.notInstalled) {
+            try BrainLaunch.command(install: .init(python: "/evil/python", root: "/nowhere"), bundlePath: app, uvCandidates: [],
+                                    host: "127.0.0.1", port: 1, providerSpec: "fake:demo", exists: { $0 == "/evil/python" })
+        }
     }
 
     @Test func fallsBackToUvThenExplains() throws {

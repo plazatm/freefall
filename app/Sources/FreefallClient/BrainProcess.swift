@@ -56,7 +56,10 @@ public final class BrainProcess {
 
     public static var uvCandidates: [String] {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
-        return [home + "/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", home + "/.cargo/bin/uv"]
+        // plazatm fork: no uv from per-user tool folders (~/.local/bin,
+        // ~/.cargo/bin), which any program running as you can replace.
+        _ = home
+        return ["/opt/homebrew/bin/uv", "/usr/local/bin/uv"]
     }
 
     /// A `freefall` subcommand run with the installed brain's Python.

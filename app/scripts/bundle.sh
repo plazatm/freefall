@@ -6,6 +6,9 @@
 #   FREEFALL_SIGN_ID="Developer ID Application: Name (TEAMID)" scripts/bundle.sh
 #                                      Developer ID signature with hardened runtime
 #                                      and a secure timestamp (ready to notarize)
+#   (plazatm fork) no variable: this Mac's Apple Development identity if it has
+#                                      one, so permissions survive rebuilds;
+#                                      FREEFALL_ADHOC=1 for the ad-hoc signature
 #   FREEFALL_LOCAL_SIGN=1 scripts/bundle.sh
 #                                      stable self-signed identity from
 #                                      local-identity.sh, so macOS keeps the app's
@@ -33,6 +36,17 @@ set_keychains() {
   done
   security list-keychains -d user -s "$@"
 }
+# plazatm fork: with no identity named, use this Mac's own Apple Development
+# certificate when it has one (login keychain, no new key, no keychain changes),
+# so macOS keeps Freefall's privacy permissions across rebuilds. FREEFALL_ADHOC=1
+# keeps the ad-hoc signature.
+if [ -z "$SIGN_ID" ] && [ "${FREEFALL_LOCAL_SIGN:-0}" != 1 ] && [ "${FREEFALL_ADHOC:-0}" != 1 ]; then
+  SIGN_ID="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Apple Development: .*/\1/p' | head -1)"
+  if [ -n "$SIGN_ID" ]; then
+    TIMESTAMP="--timestamp=none"  # a development signature needs no Apple timestamp
+    echo "==> signing with this Mac's Apple Development identity ($SIGN_ID)"
+  fi
+fi
 if [ -z "$SIGN_ID" ] && [ "${FREEFALL_LOCAL_SIGN:-0}" = 1 ]; then
   # Read before local-identity.sh: creating its keychain adds it to the list.
   OLD_KCS="$(keychains)"

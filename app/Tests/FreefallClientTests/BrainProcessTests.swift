@@ -91,7 +91,14 @@ import Testing
 
     @Test func brainThatExitsIsExplained() {
         let b = BrainProcess()
-        b.install = BrainLaunch.Install(python: "/usr/bin/false")
+        // plazatm fork: only a checkout's own .venv Python is started, so the
+        // exiting interpreter sits where a real one would.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ff-exits-\(UUID().uuidString)").path
+        try? FileManager.default.createDirectory(atPath: root + "/.venv/bin", withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: root + "/pyproject.toml", contents: Data())
+        try? FileManager.default.createSymbolicLink(atPath: root + "/.venv/bin/python", withDestinationPath: "/usr/bin/false")
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        b.install = BrainLaunch.Install(python: root + "/.venv/bin/python", root: root)
         b.bundlePath = "/nonexistent/app/build/Freefall.app"
         b.logURL = scratchLog("exits")
         b.startTimeout = 5

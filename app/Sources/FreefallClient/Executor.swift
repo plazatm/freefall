@@ -189,6 +189,66 @@ public final class Executor {
         return appOnly && appOnlyChords.contains(set) ? appOnlyChordRefused : nil
     }
     static func isSessionChord(_ keys: [String]) -> Bool { sessionChords.contains(chordKeys(keys)) }
+
+    // MARK: - Backstop (plazatm fork)
+
+    /// The client's own last line of defence, independent of the brain's gate:
+    /// a send shortcut, typing into a password field, or a drag that ends on
+    /// the Dock (the Trash) runs only if the user approved this very command in
+    /// the confirmation pill. `.off` when confirmations are off in Settings
+    /// (the user's choice) and for executors built outside a session (tests).
+    public enum Backstop: Sendable { case off, armed, approved }
+    /// Set by ClientSession for each command just before it runs (one at a time).
+    public var backstop: Backstop = .off
+    static let backstopSendChords: [Set<String>] = [["cmd", "return"], ["cmd", "shift", "d"]]
+    static let backstopSendRefused = "needs_confirmation: send shortcut not approved in the confirmation pill (client backstop)"
+    static let backstopSecureRefused = "needs_confirmation: typing into a password field not approved (client backstop)"
+    static let backstopDockRefused = "needs_confirmation: drag onto the Dock or Trash not approved (client backstop)"
+
+    /// Why the backstop refuses this command, or nil. `focusedSecure` and
+    /// `dragEndsOnDock` are asked only when the command needs them.
+    static func backstopRefusal(_ cmd: Command, held: [String], backstop: Backstop,
+                                focusedSecure: () -> Bool, dragEndsOnDock: () -> Bool) -> String? {
+        guard backstop == .armed else { return nil }
+        switch cmd {
+        case .press(let keys):
+            let set = chordKeys(held + keys)
+            if backstopSendChords.contains(where: { $0.isSubset(of: set) }) { return backstopSendRefused }
+        case .type, .typeElement:
+            if focusedSecure() { return backstopSecureRefused }
+        case .drag:
+            if dragEndsOnDock() { return backstopDockRefused }
+        default:
+            break
+        }
+        return nil
+    }
+
+    func backstopRefusal(_ cmd: Command, mapping: Mapping?, node: AXNode? = nil) -> String? {
+        Self.backstopRefusal(cmd, held: held.keys, backstop: backstop, focusedSecure: {
+            if let node { return node.isSecure }
+            guard let pid = self.targetPID(at: nil) else { return false }
+            return AXNode(AXUIElementCreateApplication(pid)).focused?.isSecure ?? false
+        }, dragEndsOnDock: {
+            guard case .drag(_, _, let x2, let y2) = cmd, let m = mapping else { return false }
+            let g = m.toGlobal(Double(x2), Double(y2))
+            guard let pid = Apps.pidAt(CGPoint(x: g.x, y: g.y)) ?? Self.dockAt(CGPoint(x: g.x, y: g.y)) else { return false }
+            return NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.dock"
+        })
+    }
+
+    /// The Dock's windows sit above layer 0, so pidAt skips them.
+    static func dockAt(_ p: CGPoint) -> pid_t? {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for w in info where (w[kCGWindowOwnerName as String] as? String) == "Dock" {
+            guard let pid = w[kCGWindowOwnerPID as String] as? pid_t, let b = w[kCGWindowBounds as String] as? [String: CGFloat]
+            else { continue }
+            let r = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
+            // The Dock's full-screen backing window covers everything; only a Dock-sized strip counts.
+            if r.contains(p), r.width < 4000 || r.height < 300 { return pid }
+        }
+        return nil
+    }
     /// Keys go only to the shared app: Private Drive and Background.
     var keysStayInApp: Bool { mode == .background || (mode == .drive && targetApp != nil && restrictClicksToTarget) }
     /// cmd or control is down, so typed text would run shortcuts.
@@ -263,6 +323,9 @@ public final class Executor {
             }
             if case .type = cmd, shortcutModifierHeld {
                 return ExecOutcome(ok: false, error: Self.modifiedTypeRefused, via: "none")
+            }
+            if let why = backstopRefusal(cmd, mapping: mapping) {
+                return ExecOutcome(ok: false, error: why, via: "none")
             }
         }
         if cmd.element != nil {  // only executeElement acts on table ids
@@ -887,6 +950,7 @@ public final class Executor {
         if mode == .dryRun {
             return ExecOutcome(ok: true, via: "dry-run", postedAt: clock.now(), observed: node.summary, cursor: center)
         }
+        if let why = backstopRefusal(cmd, mapping: mapping, node: node) { return fail(why) }
         if !held.isEmpty && lastPID != pid {
             releaseAll()
             return fail("target_changed")

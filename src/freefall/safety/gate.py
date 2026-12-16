@@ -74,6 +74,7 @@ from ..commands import (
 from ..decide import base as q
 from ..decide.base import Answer, Decider, MalformedDecision
 from ..decide.local import BACKS_OUT, LocalDecider, normalize, readings, risky
+from ..open_links import link_carries_data
 from ..platforms import resolve_platform
 from ..types import Frame
 from .terminal import ask_line
@@ -1221,6 +1222,8 @@ class SafetyGate:
                 if field is not None:
                     # Worded so the confirmation names it (dispatch.ask).
                     floor = f"the focused element is {element_describe(field)}, where Return may send"
+            if not floor and cmd.verb == "open":
+                floor = link_carries_data(cmd.args["text"])
             if not floor and cmd.verb in TEXT_VERBS and _tab_then_press(cmd.args["text"]):
                 # Tab moves focus mid-text; the space or line break after it
                 # presses whatever took focus.

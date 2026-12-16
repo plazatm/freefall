@@ -335,7 +335,13 @@ public enum BrainLaunch {
         }
         let nearRoot = rootNextTo(bundlePath: bundlePath)
         let roots = [install?.root, nearRoot].compactMap { $0 }.filter { exists($0 + "/pyproject.toml") }
-        let pythons = [install?.python] + roots.map { $0 + "/.venv/bin/python" }
+        // plazatm fork: brain.json may only name the venv Python inside a
+        // Freefall checkout it also names. Any other interpreter path there
+        // would run with Freefall's Screen Recording, Accessibility and
+        // Microphone grants, so it is ignored.
+        let venvs = roots.map { ($0 as NSString).standardizingPath + "/.venv/bin/python" }
+        let recorded = install?.python.map { ($0 as NSString).standardizingPath }.flatMap { venvs.contains($0) ? $0 : nil }
+        let pythons = [recorded] + venvs
         if let py = pythons.compactMap({ $0 }).first(where: exists) {
             return Command(executable: py, arguments: cli)
         }

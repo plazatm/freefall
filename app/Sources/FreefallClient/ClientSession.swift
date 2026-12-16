@@ -166,6 +166,14 @@ public final class ClientSession {
     var lastFocusAfter: String?  // the last command run when `lastFocus` was read
     var lastRanCmd: String?  // cmd_id of the last command this client finished
     var seenCmds = SeenCommands()  // each cmd_id runs once per session
+    /// plazatm fork backstop: confirm_id -> cmd_id of each pill shown, and the
+    /// cmd_ids the user approved there (Executor.Backstop).
+    var confirmCmds: [String: String] = [:]
+    var approvedCmds: Set<String> = []
+    func noteConfirm(_ id: String, _ ok: Bool) {
+        if let c = confirmCmds.removeValue(forKey: id), ok { approvedCmds.insert(c) }
+        if approvedCmds.count > 64 { approvedCmds.removeAll() }
+    }
     var readingFocus = false
     var stateTimer: Timer?
     /// The brain answered session.created and, for the brain the app
@@ -295,6 +303,7 @@ public final class ClientSession {
         overlay?.model.onStop = { [weak self] in self?.userStop() }
         overlay?.model.onLog = { [weak self] line in self?.events.log(line) }
         overlay?.model.onConfirm = { [weak self] id, ok in
+            self?.noteConfirm(id, ok)
             self?.send(EventType.confirmReply, ConfirmReply(confirmID: id, approved: ok))
         }
         overlay?.drawing.store.onEvent = { [weak self] e in
@@ -902,12 +911,14 @@ public final class ClientSession {
     }
 
     func confirm(_ r: ConfirmRequest) {
+        if let c = r.cmd_id { confirmCmds[r.confirm_id] = c }
         if let o = overlay {
             o.model.requestConfirm(id: r.confirm_id, summary: r.summary,
                                    countdown: Self.confirmWait(requested: r.countdown_s, limit: confirmCountdown))
         } else {
             let ok = config.autoConfirm ?? false
             events.log("confirmation \(ok ? "approved" : "denied") by --confirm policy")
+            noteConfirm(r.confirm_id, ok)
             send(EventType.confirmReply, ConfirmReply(confirmID: r.confirm_id, approved: ok))
         }
     }
@@ -1106,6 +1117,7 @@ public final class ClientSession {
             finish(cmd, ExecOutcome(ok: false, error: "mode_unavailable", via: "none"))
             return
         }
+        backend.backstop = !config.confirmations ? .off : (approvedCmds.contains(cmd.cmd_id) ? .approved : .armed)
         let ticket = generation
         let mapping = cmd.frame_seq.flatMap { frames[$0] } ?? latest
         let parsed = CommandParser.parse(cmd.line, width: mapping?.shotW, height: mapping?.shotH)
