@@ -21,6 +21,7 @@ public struct SpeechSettings: Equatable, Sendable {
     public enum Engine: String, CaseIterable, Sendable {
         case system  // on-device, default
         case openai  // cloud, optional
+        case jarvis  // plazatm fork: the local Jarvis neural voice (JarvisSpeech)
     }
 
     /// Spoken replies are opt-in: off unless the user turned them on.
@@ -48,6 +49,9 @@ public enum Speech {
     public static func make(_ s: SpeechSettings, openAIKey: () -> String?) -> SpeechEngine? {
         guard s.enabled else { return nil }
         let local = SystemSpeech(voice: s.engine == .system ? s.voice : nil, rate: s.rate)
+        if s.engine == .jarvis, let command = JarvisSpeech.command() {
+            return JarvisSpeech(command: command, fallback: local)
+        }
         if s.engine == .openai, let key = openAIKey()?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty {
             let voice = s.voice.flatMap { SpeechSettings.cloudVoices.contains($0) ? $0 : nil } ?? "alloy"
             return OpenAISpeech(key: key, voice: voice, rate: s.rate, fallback: local)
@@ -251,6 +255,136 @@ public final class OpenAISpeech: SpeechEngine {
                 }
             }
             continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+
+// MARK: - Jarvis (plazatm fork)
+
+/// The local Jarvis voice (github.com/plazatm/skydive-jarvis-voice): a warm
+/// on-device neural voice (George or Daniel, chosen in the Jarvis menu). Each
+/// line runs `jarvis-voice say -- <line>`, one at a time, so lines never talk
+/// over each other; `stop()` drops the queue and ends the line playing (the
+/// CLI stops its audio on SIGTERM). No network, no key. The command comes from
+/// the installed Jarvis app's Info.plist (`JarvisVoiceCommand`) and must be an
+/// executable that only you or root can change; otherwise the on-device voice
+/// speaks instead.
+public final class JarvisSpeech: SpeechEngine {
+    public let name = "jarvis"
+    let command: String
+    let fallback: SpeechEngine?
+    let lock = NSLock()
+    var queue: [String] = []
+    var running: Process?
+    var busy = false
+    var stops = 0  // a line taken before a stop() is not started after it
+    let work = DispatchQueue(label: "ai.freefall.jarvis-voice")
+    public var onError: ((String) -> Void)?
+
+    public init(command: String, fallback: SpeechEngine? = nil) {
+        self.command = command
+        self.fallback = fallback
+    }
+
+    /// Where the Jarvis app keeps its voice command, newest install first.
+    public static var appPlists: [String] {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return [home + "/Applications/Jarvis.app/Contents/Info.plist", "/Applications/Jarvis.app/Contents/Info.plist"]
+    }
+
+    /// The trusted `jarvis-voice` command, or nil.
+    public static func command(plists: [String] = appPlists) -> String? {
+        for path in plists {
+            guard let d = NSDictionary(contentsOfFile: path), let cmd = d["JarvisVoiceCommand"] as? String else { continue }
+            if trusted(cmd) { return cmd }
+        }
+        return nil
+    }
+
+    /// Absolute, executable, and neither it, its target nor their folders can
+    /// be changed by anyone but you or root.
+    static func trusted(_ path: String) -> Bool {
+        guard path.hasPrefix("/") else { return false }
+        let fm = FileManager.default
+        let real = (path as NSString).resolvingSymlinksInPath
+        guard fm.isExecutableFile(atPath: real) else { return false }
+        for p in Set([path, real, (path as NSString).deletingLastPathComponent, (real as NSString).deletingLastPathComponent]) {
+            guard let a = try? fm.attributesOfItem(atPath: p),
+                  let owner = (a[.ownerAccountID] as? NSNumber)?.uint32Value,
+                  let perms = (a[.posixPermissions] as? NSNumber)?.uint16Value else { return false }
+            if owner != 0 && owner != getuid() { return false }
+            if perms & 0o022 != 0 { return false }  // group- or world-writable
+        }
+        return true
+    }
+
+    public func speak(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
+        lock.lock()
+        queue.append(String(t.prefix(4_000)))
+        let start = !busy
+        busy = true
+        lock.unlock()
+        if start { work.async { [weak self] in self?.drain() } }
+    }
+
+    public func stop() {
+        lock.lock()
+        stops += 1
+        queue.removeAll()
+        let p = running
+        running = nil
+        lock.unlock()
+        if let p, p.isRunning { p.terminate() }
+        fallback?.stop()
+    }
+
+    /// The next line, or nil (and idle) when the queue is empty.
+    func next() -> (line: String, stops: Int)? {
+        lock.lock()
+        defer { lock.unlock() }
+        if queue.isEmpty {
+            busy = false
+            return nil
+        }
+        return (queue.removeFirst(), stops)
+    }
+
+    func process(for line: String) -> Process {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: command)
+        p.arguments = ["say", "--", line]
+        // A trimmed environment: the voice needs no keys.
+        let env = ProcessInfo.processInfo.environment
+        var trimmed = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"]
+        for k in ["HOME", "LANG", "LC_ALL", "TMPDIR", "USER"] { if let v = env[k] { trimmed[k] = v } }
+        p.environment = trimmed
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        return p
+    }
+
+    /// One line at a time, in order. A stop() ends the line playing and
+    /// empties the queue; lines spoken after it play as usual.
+    func drain() {
+        while let (line, taken) = next() {
+            let p = process(for: line)
+            lock.lock()
+            guard stops == taken else { lock.unlock(); continue }
+            running = p
+            lock.unlock()
+            do {
+                try p.run()
+                p.waitUntilExit()
+            } catch {
+                onError?("Jarvis voice failed to start; using the on-device voice")
+                fallback?.speak(line)
+            }
+            lock.lock()
+            if running === p { running = nil }
+            lock.unlock()
         }
     }
 }

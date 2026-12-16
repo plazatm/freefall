@@ -387,12 +387,21 @@ struct SettingsView: View {
                 Picker("Voice engine", selection: $state.voiceEngine) {
                     Text("On this Mac").tag(SpeechSettings.Engine.system)
                     Text("OpenAI (cloud)").tag(SpeechSettings.Engine.openai)
+                    Text("Jarvis (on this Mac)").tag(SpeechSettings.Engine.jarvis)
                 }
                 .disabled(!state.voiceOn)
                 .onChange(of: state.voiceEngine) { _, _ in state.voiceName = "" }
+                if state.voiceEngine == .jarvis {
+                    Text(JarvisSpeech.command() == nil
+                         ? "Jarvis isn't installed, so the voice on this Mac speaks instead."
+                         : "George or Daniel, chosen in the Jarvis menu. Rate is set there too.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
                 Picker("Voice", selection: $state.voiceName) {
                     Text("Default").tag("")
-                    if state.voiceEngine == .system {
+                    if state.voiceEngine == .jarvis {
+                        EmptyView()
+                    } else if state.voiceEngine == .system {
                         ForEach(SystemSpeech.voices, id: \.id) { v in Text(v.name).tag(v.id) }
                     } else {
                         ForEach(SpeechSettings.cloudVoices, id: \.self) { Text($0.capitalized).tag($0) }

@@ -38,14 +38,15 @@ enum Connect {
             cfg.pointerTolerance = tol
         }
         cfg.speakLive = args.flags.contains("speak")
-        // --tts system|openai|off: speak `say` lines (off by default here).
+        // --tts system|openai|jarvis|off: speak `say` lines (off by default here).
         switch args.options["tts"] {
         case nil, "off": break
         case "system": cfg.speech = SpeechSettings(enabled: true, engine: .system)
+        case "jarvis": cfg.speech = SpeechSettings(enabled: true, engine: .jarvis)
         case "openai":
             cfg.speech = SpeechSettings(enabled: true, engine: .openai)
             cfg.speechKey = { ProcessInfo.processInfo.environment["OPENAI_API_KEY"] }
-        case let t?: fail("unknown --tts '\(t)' (system|openai|off)")
+        case let t?: fail("unknown --tts '\(t)' (system|openai|jarvis|off)")
         }
         if args.flags.contains("overlay") {
             let o = OverlayController()
