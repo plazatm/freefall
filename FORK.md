@@ -19,7 +19,8 @@ neural voice from [Jarvis for Skydive](https://github.com/plazatm/skydive-jarvis
 in order, one at a time; the talk shortcut or Esc stops it. No network and no key. The
 command comes from the installed Jarvis app (`JarvisVoiceCommand` in its Info.plist) and
 must be an executable only you or root can change; otherwise the voice on this Mac
-speaks. Code: `JarvisSpeech` in `app/Sources/FreefallClient/Speech.swift`; tests in
+speaks. With spoken replies on, the answer card (`answer "..."`) is read out too,
+not only `say` lines, since models often answer that way. Code: `JarvisSpeech` in `app/Sources/FreefallClient/Speech.swift`; tests in
 `app/Tests/FreefallClientTests/JarvisSpeechTests.swift`. Command line: `--tts jarvis`.
 
 Tests: `tests/test_fork_hardening.py`, `app/Tests/FreefallClientTests/ForkBackstopTests.swift`,

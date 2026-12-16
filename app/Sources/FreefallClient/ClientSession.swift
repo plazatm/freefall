@@ -936,6 +936,13 @@ public final class ClientSession {
     }
 
     /// A `say` line: the bubble, and the voice unless Live is talking itself.
+    /// The answer card's text, spoken when replies are spoken (a long answer
+    /// is cut; the card keeps all of it).
+    func speakAnswer(_ text: String?) {
+        guard let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty, live == nil, !stopped else { return }
+        speaker?.speak(String(t.prefix(1_500)))
+    }
+
     func say(_ text: String) {
         overlay?.model.say(text)
         if live == nil, !stopped { speaker?.speak(text) }
@@ -1017,6 +1024,9 @@ public final class ClientSession {
     /// model, the run goes on.
     func runDraw(_ cmd: WireCommand, _ spec: DrawSpec, mapping: Mapping?, element: (node: AXNode, frame: CGRect)?, ticket: UUID) {
         func done(_ out: ExecOutcome) { if generation == ticket { finish(cmd, out) } }
+        // plazatm fork: with spoken replies on, the answer card is read out
+        // too (models often answer with `answer` rather than `say`).
+        if spec.shape == .answer { speakAnswer(spec.text) }
         guard let o = overlay else {
             done(ExecOutcome(ok: true, via: "overlay", postedAt: clock.now()))
             return
